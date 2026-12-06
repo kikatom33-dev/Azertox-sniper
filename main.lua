@@ -8,7 +8,7 @@ local BRANCH = "main"
 local RAW = string.format("https://raw.githubusercontent.com/%s/%s/%s/", OWNER, REPOSITORY, BRANCH)
 local CDN = string.format("https://cdn.jsdelivr.net/gh/%s/%s@%s/db.json", OWNER, REPOSITORY, BRANCH)
 local MIRROR = string.format("https://raw.githubusercontent.com/%s/%s/%s/db.json", OWNER, REPOSITORY, BRANCH)
-local SCRIPT_REVISION = "ui-frame-input-2"
+local SCRIPT_REVISION = "context-live-fps-3"
 
 local environment = (type(getgenv) == "function" and getgenv()) or _G
 if environment.AzertoxRiddleDB then

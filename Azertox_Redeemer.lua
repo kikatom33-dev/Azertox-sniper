@@ -25,7 +25,10 @@ local settings = {
     twoWordCheck = false,
     anchor = false,
     autobuy = false,
-    submitAfter = 3,
+    -- Fast path: most admin announcements carry one complete code token.
+    -- The slider can still be raised when a server deliberately splits codes.
+    submitAfter = 1,
+    configVersion = 2,
     geminiKey = "",
     aiProvider = "gemini",
     groqKey = "",
@@ -49,7 +52,7 @@ local settings = {
 }
 
 local CONFIG_FILE = "azertox_redeemer.json"
-local PERSISTED = { armed = "boolean", autoSubmit = "boolean", autoEnter = "boolean", antiRagdoll = "boolean", riddleSolver = "boolean", retypeInvalid = "boolean", twoWordCheck = "boolean", submitAfter = "number", geminiKey = "string", aiProvider = "string", groqKey = "string", sharedVoter = "string",
+local PERSISTED = { armed = "boolean", autoSubmit = "boolean", autoEnter = "boolean", antiRagdoll = "boolean", riddleSolver = "boolean", retypeInvalid = "boolean", twoWordCheck = "boolean", submitAfter = "number", configVersion = "number", geminiKey = "string", aiProvider = "string", groqKey = "string", sharedVoter = "string",
     assistant = "boolean", assistantX = "number", assistantY = "number", assistantScale = "number",
     assistantPersonality = "string", theme = "string", language = "string", copyCodes = "boolean", snowMinFPS = "number",
     windowX = "number", windowY = "number", windowCollapsed = "boolean" }
@@ -124,6 +127,12 @@ pcall(function()
     local saved = ConfigHttp:JSONDecode(readfile(CONFIG_FILE))
     for key, kind in pairs(PERSISTED) do
         if type(saved[key]) == kind then settings[key] = saved[key] end
+    end
+    -- Migrate old configs once: earlier builds defaulted to three chunks,
+    -- which delayed single-token codes until the capture timed out.
+    if tonumber(saved.configVersion or 0) < 2 then
+        settings.submitAfter = 1
+        settings.configVersion = 2
     end
     settings.submitAfter = math.clamp(math.floor(settings.submitAfter), 1, 5)
     local key = type(saved.toggleKey) == "string" and Enum.KeyCode[saved.toggleKey]
@@ -854,7 +863,8 @@ onPress(languageButton, function()
 end)
 if currentTheme == "Classic" then task.defer(function() applyTheme("Classic") end) end
 
-local fpsSamples, fpsMedian, perfClock, pingClock = {}, 60, 0, 0
+local fpsFrames, fpsWindowStart, fpsDisplay, pingClock = 0, os.clock(), 60, 0
+local pingSamples, pingDisplay = {}, nil
 local StatsService = cloneref(game:GetService("Stats"))
 local function median(values)
     local copy = table.clone(values)
@@ -863,14 +873,17 @@ local function median(values)
 end
 local function readPing()
     local value
-    local function normalize(raw)
+    local function normalize(raw, assumeMilliseconds)
         raw = tonumber(raw)
         if not raw or raw <= 0 then return nil end
-        return raw < 5 and raw * 1000 or raw
+        return assumeMilliseconds and raw or (raw < 5 and raw * 1000 or raw)
     end
     pcall(function()
         local item = StatsService.Network.ServerStatsItem["Data Ping"]
-        value = normalize(item:GetValue())
+        local text = item:GetValueString()
+        local parsed = tostring(text):match("([%d%.]+)")
+        value = normalize(parsed, tostring(text):lower():find("ms", 1, true) ~= nil)
+        value = value or normalize(item:GetValue(), true)
     end)
     if not value then
         pcall(function() value = normalize(player:GetNetworkPing()) end)
@@ -890,24 +903,31 @@ local function pingColor(value)
     return C.Red
 end
 tickers[#tickers + 1] = function(dt, clock)
-    local instant = 1 / math.max(dt, 1 / 240)
-    fpsSamples[#fpsSamples + 1] = instant
-    if #fpsSamples > 45 then table.remove(fpsSamples, 1) end
-    fpsMedian = median(fpsSamples)
-    perfClock += dt
-    pingClock += dt
-    if perfClock >= 0.25 then
-        perfClock = 0
-        fpsText.Text = string.format("FPS %02d", math.floor(fpsMedian + 0.5))
-        fpsText.TextColor3 = metricColor(fpsMedian, 60, 30)
+    -- Count frames against wall-clock time. RenderStepped's dt can be a
+    -- throttled simulation delta and may report a flattering FPS on laggy
+    -- clients; this is the actual number of callbacks per elapsed second.
+    fpsFrames += 1
+    local now = os.clock()
+    local fpsElapsed = now - fpsWindowStart
+    if fpsElapsed >= 0.75 then
+        fpsDisplay = fpsFrames / fpsElapsed
+        fpsFrames, fpsWindowStart = 0, now
+        fpsText.Text = string.format("FPS %02d", math.floor(fpsDisplay + 0.5))
+        fpsText.TextColor3 = metricColor(fpsDisplay, 60, 30)
     end
+    pingClock += dt
     if pingClock >= 0.5 then
         pingClock = 0
         local ping = readPing()
-        pingText.Text = ping and ("PING " .. ping .. "ms") or "PING --"
-        pingText.TextColor3 = pingColor(ping)
+        if ping then
+            pingSamples[#pingSamples + 1] = ping
+            if #pingSamples > 5 then table.remove(pingSamples, 1) end
+            pingDisplay = median(pingSamples)
+        end
+        pingText.Text = pingDisplay and ("PING " .. pingDisplay .. "ms") or "PING --"
+        pingText.TextColor3 = pingColor(pingDisplay)
     end
-    snowLayer.Visible = currentTheme == "Christmas" and fpsMedian >= math.clamp(tonumber(settings.snowMinFPS) or 45, 15, 120)
+    snowLayer.Visible = currentTheme == "Christmas" and fpsDisplay >= math.clamp(tonumber(settings.snowMinFPS) or 45, 15, 120)
     if snowLayer.Visible then
         for _, flake in ipairs(snowflakes) do
             local p = flake.object.Position
@@ -2510,6 +2530,32 @@ local function copyCodeToClipboard(code)
 end
 
 local codeUI
+local function activeSignal(signal)
+    local getter = getconnections or (debug and debug.getconnections)
+    if type(getter) ~= "function" then return false end
+    local ok, connections = pcall(getter, signal)
+    if not ok or type(connections) ~= "table" then return false end
+    for _, connection in pairs(connections) do
+        local enabled = true
+        pcall(function() if connection.Enabled == false then enabled = false end end)
+        if enabled and (type(connection.Function) == "function" or type(connection.Fire) == "function") then
+            return true
+        end
+    end
+    return false
+end
+
+local function probeSubmitSignal(button)
+    if not button or not button:IsA("GuiButton") then return nil end
+    local activated = button.Activated
+    if activeSignal(activated) then return activated end
+    local clicked = button.MouseButton1Click
+    if activeSignal(clicked) then return clicked end
+    -- If connection inspection is unavailable, Activated is the least
+    -- executor-specific signal and fires the same game handler.
+    return activated
+end
+
 local function resolveCodeUI()
     if codeUI and codeUI.box.Parent then return codeUI end
     codeUI = nil
@@ -2521,25 +2567,45 @@ local function resolveCodeUI()
         local box = root.CodeRedeem.TextBox
         local button = root.Confirm:IsA("GuiButton") and root.Confirm
             or root.Confirm:FindFirstChildWhichIsA("GuiButton", true)
-        if not (box and button and typeof(getconnections) == "function") then return end
-        local connections = getconnections(button.Activated)
-        if not connections or not connections[1] or type(connections[1].Function) ~= "function" then return end
-        local animated = getupvalues(connections[1].Function)[1]
-        if type(animated) ~= "table" or type(animated.OnActivated) ~= "table" then return end
+        if not (box and button and button:IsA("GuiButton")) then return end
+        local cached = { box = box, button = button, signal = probeSubmitSignal(button) }
+        local getter = getconnections or (debug and debug.getconnections)
+        local animated
+        local connections = {}
+        if type(getter) == "function" then
+            local connectionsOk, result = pcall(getter, button.Activated)
+            if connectionsOk and type(result) == "table" then connections = result end
+        end
+        local first = connections and connections[1]
+        if first and type(first.Function) == "function" then
+            local valuesOk, values = pcall(getupvalues, first.Function)
+            animated = valuesOk and type(values) == "table" and values[1] or nil
+        end
+        if type(animated) ~= "table" or type(animated.OnActivated) ~= "table" then
+            codeUI = cached
+            return
+        end
         local node = animated.OnActivated._handlerListHead
         local submit
         while node do
-            if tostring(getinfo(node._fn).short_src):find("CodesController", 1, true) then
+            local info = type(getinfo) == "function" and getinfo(node._fn) or nil
+            if info and tostring(info.short_src):find("CodesController", 1, true) then
                 submit = node._fn
                 break
             end
             node = node._next
         end
         local notifier
-        for _, v in pairs(getupvalues(submit)) do
-            if type(v) == "table" and rawget(v, "Success") and rawget(v, "Error") then notifier = v end
+        if submit and type(getupvalues) == "function" then
+            local valuesOk, values = pcall(getupvalues, submit)
+            if valuesOk and type(values) == "table" then
+                for _, v in pairs(values) do
+                    if type(v) == "table" and rawget(v, "Success") and rawget(v, "Error") then notifier = v end
+                end
+            end
         end
-        if submit then codeUI = { box = box, button = button, submit = submit, notifier = notifier, animated = animated } end
+        cached.submit, cached.notifier, cached.animated = submit, notifier, animated
+        codeUI = cached
     end)
     return codeUI
 end
@@ -2645,18 +2711,17 @@ function UI.autoEnterCode(code)
     if cached and cached.box and cached.button and cached.box.Parent and cached.button.Parent then
         local ok = pcall(function()
             cached.box.Text = code
-            firesignal(cached.button.MouseButton1Click)
-            firesignal(cached.button.Activated)
+            firesignal(cached.signal or probeSubmitSignal(cached.button))
         end)
         if ok then return true end
     end
     return (pcall(function()
         local root = player.PlayerGui.Codes.Codes
         root.CodeRedeem.TextBox.Text = code
-        local btn = root.Confirm:FindFirstChildWhichIsA("TextButton") or root.Confirm
+        local btn = root.Confirm:IsA("GuiButton") and root.Confirm
+            or root.Confirm:FindFirstChildWhichIsA("GuiButton", true)
         if not (btn and btn:IsA("GuiButton")) then return end
-        firesignal(btn.MouseButton1Click)
-        firesignal(btn.Activated)
+        firesignal(probeSubmitSignal(btn))
     end))
 end
 
@@ -2670,8 +2735,12 @@ local function redeem(raw, preCleaned, onOutcome, _isRetry)
         if onOutcome then task.spawn(onOutcome, nil, "Malformed code") end
         return
     end
-    if copyCodeToClipboard(code) then
-        toast("Code copied", code, true, "sys")
+    -- Clipboard writes can yield in some executors. Never put them before
+    -- the click: copying is cosmetic, submitting is the latency-critical path.
+    if settings.copyCodes then
+        task.spawn(function()
+            if copyCodeToClipboard(code) then toast("Code copied", code, true, "sys") end
+        end)
     end
     local reported = false
     local function report(ok, message)
@@ -4563,7 +4632,18 @@ local function saveRiddleStore()
     if not ok then log("Riddle history save failed: " .. tostring(err), "bad") end
 end
 local riddleDeps = { http = httpRequest, json = HttpService, key = function() return UI.AI.key() end, store = riddleStore,
-    extraFacts = function(q) return UI.HexLocal and UI.HexLocal.relevant and table.concat(UI.HexLocal.relevant(q, 25), "\n") or "" end }
+    extraFacts = function(q)
+        local blocks = {}
+        if UI.HexLocal and UI.HexLocal.relevant then
+            blocks[#blocks + 1] = table.concat(UI.HexLocal.relevant(q, 25), "\n")
+        end
+        local getContext = rawget(_G, "__AzertoxContextFacts")
+        if type(getContext) == "function" then
+            local ok, context = pcall(getContext, q)
+            if ok and type(context) == "string" and context ~= "" then blocks[#blocks + 1] = context end
+        end
+        return table.concat(blocks, "\n")
+    end }
 UI.RiddleEngine = RiddleEngine
 
 UI.riddleMetrics = function() return RiddleEngine.metrics(riddleStore) end
@@ -4961,6 +5041,168 @@ function HexLocal.relevant(question, maxItems)
 end
 end)()
 
+-- ============================================================
+-- EVENT MEMORY + LIVE BRAINROT DATA
+-- Keeps short-lived facts from Sammy's announcements and reads the current
+-- Animals module when the client exposes it. This handles questions such as
+-- "where I am" after "I'm at the airport" without polluting the permanent DB.
+-- ============================================================
+local AzertoxLive = {
+    memory = {items = {}, location = nil, device = nil},
+    brainrots = {list = {}, byName = {}, static = {}, refreshedAt = 0},
+    contextTtl = 300,
+}
+
+function AzertoxLive:norm(text)
+    return tostring(text or ""):lower():gsub("['’]", ""):gsub("[^%w%s]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$")
+end
+
+function AzertoxLive:value(text)
+    local value = tostring(text or ""):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+    value = value:gsub("%s+and%s+im%s+.*$", "")
+        :gsub("%s+and%s+i%s+am%s+.*$", "")
+        :gsub("%s+while%s+.*$", "")
+        :gsub("%s+but%s+.*$", "")
+        :gsub(",.*$", "")
+        :gsub("^[Tt]he%s+", "")
+        :gsub("^[Aa]n?%s+", "")
+    return value:match("^%s*(.-)%s*$") or ""
+end
+
+function AzertoxLive:remember(text)
+    local clean = tostring(text or ""):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+    local normalized = self:norm(clean)
+    if normalized == "" or #normalized > 320 then return end
+
+    local now = os.clock()
+    local items = self.memory.items
+    items[#items + 1] = {text = clean, normalized = normalized, at = now, epoch = os.time()}
+    while #items > 60 do table.remove(items, 1) end
+
+    local location = normalized:match("im%s+at%s+(.+)")
+        or normalized:match("i%s+am%s+at%s+(.+)")
+        or normalized:match("im%s+in%s+(.+)")
+        or normalized:match("i%s+am%s+in%s+(.+)")
+        or normalized:match("currently%s+at%s+(.+)")
+        or normalized:match("currently%s+in%s+(.+)")
+    if location then
+        location = self:value(location)
+        if location ~= "" then self.memory.location = {value = location, text = clean, at = now} end
+    end
+
+    local device = normalized:match("on%s+my%s+(laptop)")
+        or normalized:match("on%s+my%s+(pc)")
+        or normalized:match("using%s+my%s+(laptop)")
+        or normalized:match("using%s+my%s+(pc)")
+        or normalized:match("on%s+a%s+(laptop)")
+        or normalized:match("on%s+a%s+(computer)")
+    if device then self.memory.device = {value = device, text = clean, at = now} end
+end
+
+function AzertoxLive:refreshBrainrots()
+    local datas = ReplicatedStorage:FindFirstChild("Datas")
+    local module = datas and datas:FindFirstChild("Animals")
+    if not module then module = ReplicatedStorage:FindFirstChild("Animals", true) end
+    if not module or not module:IsA("ModuleScript") then return false, "Animals module unavailable" end
+    local ok, data = pcall(require, module)
+    if not ok or type(data) ~= "table" then return false, "Animals module unreadable" end
+
+    local list, byName = {}, {}
+    for key, animal in pairs(data) do
+        if type(animal) == "table" then
+            local name = tostring(animal.DisplayName or animal.Name or key or "")
+            local normalized = self:norm(name)
+            if normalized ~= "" and not byName[normalized] then
+                local stamp = animal.ReleaseDate or animal.ReleaseAt or animal.AddedAt or animal.Update
+                list[#list + 1] = {
+                    name = name, key = tostring(key), normalized = normalized,
+                    generation = tonumber(animal.Generation or animal.Income or animal.MoneyPerSecond),
+                    rarity = tostring(animal.Rarity or animal.Tier or ""),
+                    source = type(animal.ObtainedFrom) == "table" and tostring(animal.ObtainedFrom.Source or "") or tostring(animal.ObtainedFrom or ""),
+                    stamp = stamp and tostring(stamp) or "",
+                }
+                byName[normalized] = list[#list]
+            end
+        end
+    end
+    if #list == 0 then return false, "Animals module empty" end
+    self.brainrots.list, self.brainrots.byName, self.brainrots.refreshedAt = list, byName, os.clock()
+    if next(self.brainrots.static) == nil then
+        for _, entity in ipairs(Knowledge.entities or {}) do
+            if entity.k == "brainrot" then self.brainrots.static[self:norm(entity.n)] = true end
+        end
+    end
+    return true, #list
+end
+
+function AzertoxLive:brainrotLookup(question)
+    if os.clock() - self.brainrots.refreshedAt > 60 then self:refreshBrainrots() end
+    local query, padded = self:norm(question), " " .. self:norm(question) .. " "
+    local matches = {}
+    for _, entry in ipairs(self.brainrots.list) do
+        if #entry.normalized > 4 and padded:find(" " .. entry.normalized .. " ", 1, true) then matches[#matches + 1] = entry end
+    end
+    if #matches ~= 1 then return nil end
+    local entry = matches[1]
+    if query:find("income", 1, true) or query:find("generation", 1, true) or query:find("mps", 1, true)
+        or query:find("earn", 1, true) or query:find("how much", 1, true) then
+        if entry.generation then return {answer = tostring(entry.generation), score = 3, rule = "live-brainrot-income"} end
+    elseif query:find("rarity", 1, true) or query:find("tier", 1, true) then
+        if entry.rarity ~= "" then return {answer = entry.rarity, score = 3, rule = "live-brainrot-rarity"} end
+    end
+    return nil
+end
+
+function AzertoxLive:lookup(question)
+    local query, now = self:norm(question), os.clock()
+    local memory = self.memory
+    if query:find("where am i", 1, true) or query == "where i am" or query:find("where is he", 1, true) then
+        if memory.location and now - memory.location.at <= self.contextTtl then
+            return {answer = memory.location.value, score = 3, rule = "recent-context-location"}
+        end
+    elseif query:find("what am i using", 1, true) or query:find("what device", 1, true) or query:find("what is he using", 1, true) then
+        if memory.device and now - memory.device.at <= self.contextTtl then
+            return {answer = memory.device.value, score = 3, rule = "recent-context-device"}
+        end
+    end
+    return self:brainrotLookup(question)
+end
+
+function AzertoxLive:facts(question)
+    local lines, now, query = {}, os.clock(), self:norm(question)
+    local memory = self.memory
+    if memory.location and now - memory.location.at <= self.contextTtl then
+        lines[#lines + 1] = "RECENT LOCATION: Sammy said " .. memory.location.text .. ". Answer location questions from this statement."
+    end
+    if memory.device and now - memory.device.at <= self.contextTtl then lines[#lines + 1] = "RECENT DEVICE: Sammy said " .. memory.device.text .. "." end
+    if query:find("where", 1, true) or query:find("it", 1, true) or query:find("that", 1, true) or query:find("he", 1, true) or query:find("said", 1, true) then
+        for index = #memory.items, math.max(1, #memory.items - 7), -1 do
+            local item = memory.items[index]
+            if now - item.at <= self.contextTtl then lines[#lines + 1] = "RECENT ANNOUNCEMENT: " .. item.text end
+        end
+    end
+    if os.clock() - self.brainrots.refreshedAt > 60 then self:refreshBrainrots() end
+    local newNames = {}
+    for _, entry in ipairs(self.brainrots.list) do
+        if not self.brainrots.static[entry.normalized] then
+            local detail = entry.name
+            if entry.generation then detail ..= " (" .. tostring(entry.generation) .. "/s" end
+            if entry.rarity ~= "" then detail ..= ", " .. entry.rarity end
+            if entry.stamp ~= "" then detail ..= ", " .. entry.stamp end
+            if entry.generation then detail ..= ")" end
+            newNames[#newNames + 1] = detail
+            if #newNames >= 24 then break end
+        end
+    end
+    if #newNames > 0 then lines[#lines + 1] = "LIVE BRAINROTS NOT IN THE STATIC SNAPSHOT: " .. table.concat(newNames, "; ") end
+    return table.concat(lines, "\n")
+end
+
+_G.__AzertoxContextLookup = function(question) return AzertoxLive:lookup(question) end
+_G.__AzertoxContextFacts = function(question) return AzertoxLive:facts(question) end
+_G.__AzertoxReloadLiveBrainrots = function() return AzertoxLive:refreshBrainrots() end
+task.defer(function() pcall(function() AzertoxLive:refreshBrainrots() end) end)
+
 solveRiddle = function(question)
     question = trim(question)
     if RS.questionLine then
@@ -4973,6 +5215,18 @@ solveRiddle = function(question)
         return function(ok, message)
             local outcome = RiddleEngine.classifyFeedback(ok, tostring(message or ""))
             shared.report(question, cleanCode(code), outcome, "local", math.floor((os.clock() - hexStart) * 1000))
+        end
+    end
+    local contextualLookup = rawget(_G, "__AzertoxContextLookup")
+    if type(contextualLookup) == "function" then
+        local ok, contextual = pcall(contextualLookup, question)
+        if ok and type(contextual) == "table" and contextual.answer then
+            local code = cleanCode(contextual.answer):upper()
+            if code ~= "" and #code <= 50 then
+                log("RIDL context (" .. tostring(contextual.rule) .. ") -> Code: " .. code, "good")
+                redeem(code, true, hexReport(code))
+                return
+            end
         end
     end
     local compiledDB = rawget(_G, "__AzertoxDB")
@@ -5310,6 +5564,11 @@ local function onAnnouncement(message)
     local text = trim(RiddleEngine.decodeAnnouncement(message))
     if text == "" then return end
 
+    -- Record the raw announcement before interpreting it as a trigger. The
+    -- next riddle can refer to a fact stated seconds earlier (location,
+    -- device, named brainrot, number, etc.).
+    pcall(function() AzertoxLive:remember(text) end)
+
     local lower = text:lower()
 
     -- only match announcements that are literally "Spawned <Name>" — e.g. "Spawned Azertox Toilet"
@@ -5338,9 +5597,22 @@ local function onAnnouncement(message)
         RS.buffer = {}
         RS.capture = nil
         RS.token += 1
-        if not isRiddleTrigger(trigger) and rest ~= "" and not rest:find("%s") then
-            redeem(rest)
-            log("Trigger \xe2\x86\x92 " .. rest, "sys")
+        if not isRiddleTrigger(trigger) and rest ~= "" then
+            -- Accept both `code is ABC` and `code is ABC DEF` immediately.
+            -- The game concatenates code fragments; waiting for the slider
+            -- here was the main latency difference versus the faster snipers.
+            local compact = rest:gsub("[^%w]", "")
+            local fillerOnly = true
+            local filler = {the = true, is = true, are = true, use = true, code = true, codes = true, new = true, now = true, please = true}
+            for word in rest:lower():gmatch("[%w]+") do
+                if not filler[word] then fillerOnly = false break end
+            end
+            if compact ~= "" and #compact <= 50 and not fillerOnly then
+                redeem(compact, true)
+                log("Trigger → " .. compact, "sys")
+            else
+                startCollecting()
+            end
         elseif isRiddleTrigger(trigger) then
             log("Riddle detected! Trigger ('" .. text .. "')", "sys")
             awaitingQuestion = os.clock() + QUESTION_TIMEOUT
@@ -5380,8 +5652,12 @@ local function onAnnouncement(message)
     if not collecting then return end
 
     if text:find("%s") then
-        -- only attempt to split a multi-word message when twoWordCheck is enabled
-        if settings.twoWordCheck then
+        if settings.submitAfter == 1 and RiddleEngine.isContinuation(text) then
+            -- In fast mode a spaced announcement is still one code payload.
+            -- Join it immediately instead of waiting for another message.
+            local compact = text:gsub("[^%w]", "")
+            if compact ~= "" then capturePart(compact) end
+        elseif settings.twoWordCheck or settings.submitAfter > 1 then
             local combined = text:match("^([%w_]+%s+[%w_]+)$") or text:match("^([%w_]+%s+[%w_]+%s+[%w_]+%s+[%w_]+)$")
             if combined then
                 capturePart((combined:gsub("%s+", "")))
@@ -5395,11 +5671,32 @@ UI.simulate = onAnnouncement
 
 task.spawn(function()
     local remote
+    -- Fast discovery path used by the game's own NotificationController.
+    -- This avoids scanning every network event before listening starts.
     pcall(function()
+        local net = ReplicatedStorage:FindFirstChild("Packages")
+            and ReplicatedStorage.Packages:FindFirstChild("Net")
+        local controllers = ReplicatedStorage:FindFirstChild("Controllers")
+        local controller = controllers and controllers:FindFirstChild("NotificationController", true)
+        local module = controller and require(controller)
+        local start = module and module.Start
+        local getter = getupvalues or (debug and debug.getupvalues)
+        if net and type(start) == "function" and type(getter) == "function" then
+            for _, value in pairs(getter(start)) do
+                if typeof(value) == "Instance" and value.Parent == net
+                    and (value:IsA("RemoteEvent") or value:IsA("UnreliableRemoteEvent")) then
+                    remote = value
+                    break
+                end
+            end
+        end
+    end)
+    pcall(function()
+        if remote then return end
         local net = ReplicatedStorage:WaitForChild("Packages", 10):WaitForChild("Net", 10)
         for _, d in ipairs(net:GetDescendants()) do
             if remote then break end
-            if d:IsA("RemoteEvent") then
+            if d:IsA("RemoteEvent") or d:IsA("UnreliableRemoteEvent") then
                 local ok, list = pcall(getconnections, d.OnClientEvent)
                 for _, c in ipairs(ok and list or {}) do
                     local fn = c.Function
@@ -5432,7 +5729,7 @@ task.spawn(function()
         local preUI
         repeat
             preUI = resolveCodeUI()
-            if not preUI then task.wait(0.1) end
+            if not preUI then task.wait(0.03) end
         until preUI or os.clock() > deadline
         if preUI then
             hookNotifier(preUI.notifier)

@@ -117,7 +117,7 @@ Le compte visible dans le Codespace est `kikatom33-dev` et le dépôt affiché e
 l’exécuteur Luau :
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/kikatom33-dev/Azertox-sniper/main/main.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/kikatom33-dev/Azertox-sniper/main/main.lua?v=context-live-fps-3"))()
 ```
 
 Le lanceur expose ensuite :
@@ -132,6 +132,24 @@ utilisé immédiatement. Le bouton de rechargement est le seul rafraîchissement
 automatique après cette première installation. Le GUI et l’extension sont
 compilés séparément pour éviter la limite Luau de 200 registres locaux. Le
 lookup GitHub passe avant le petit corpus de secours.
+
+Le mode rapide démarre avec `submitAfter = 1`, comme les snipers qui soumettent
+un code dès son premier token. Un code annoncé sur plusieurs mots est concaténé
+avant le clic. Le signal actif du bouton est sondé une seule fois puis réutilisé;
+la copie presse-papiers est asynchrone et ne retarde pas la soumission.
+
+Le script garde aussi les 60 dernières annonces pendant cinq minutes. Une phrase
+comme `I'm at the airport` peut donc résoudre immédiatement `where I am`. Les
+brainrots présents dans `ReplicatedStorage.Datas.Animals` sont relus à chaud;
+leurs revenus et raretés peuvent être utilisés sans republier `db.json`. Pour
+forcer cette lecture manuellement :
+
+```lua
+getgenv().__AzertoxReloadLiveBrainrots()
+```
+
+Les FPS sont comptés sur le temps réel écoulé, et le ping est échantillonné puis
+pris en médiane afin d’éviter une valeur optimiste ou une pointe isolée.
 Le script expose aussi `AzertoxResolveRiddle(questionText)` pour les intégrations.
 
 Le bouton de rechargement manuel peut appeler :
