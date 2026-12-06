@@ -8,6 +8,7 @@ local BRANCH = "main"
 local RAW = string.format("https://raw.githubusercontent.com/%s/%s/%s/", OWNER, REPOSITORY, BRANCH)
 local CDN = string.format("https://cdn.jsdelivr.net/gh/%s/%s@%s/db.json", OWNER, REPOSITORY, BRANCH)
 local MIRROR = string.format("https://raw.githubusercontent.com/%s/%s/%s/db.json", OWNER, REPOSITORY, BRANCH)
+local SCRIPT_REVISION = "ui-frame-input-2"
 
 local environment = (type(getgenv) == "function" and getgenv()) or _G
 if environment.AzertoxRiddleDB then
@@ -16,7 +17,7 @@ end
 
 local function fetch(file)
     local ok, body = pcall(function()
-        return game:HttpGet(RAW .. file)
+        return game:HttpGet(RAW .. file .. "?v=" .. SCRIPT_REVISION)
     end)
     assert(ok and type(body) == "string" and #body > 0, "Could not download " .. file)
     return body

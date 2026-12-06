@@ -846,10 +846,10 @@ local function applyLanguage(language)
     saveSettings()
 end
 
-on(themeButton.Activated, function()
+onPress(themeButton, function()
     applyTheme(currentTheme == "Christmas" and "Classic" or "Christmas")
 end)
-on(languageButton.Activated, function()
+onPress(languageButton, function()
     applyLanguage(currentLanguage == "FR" and "EN" or "FR")
 end)
 if currentTheme == "Classic" then task.defer(function() applyTheme("Classic") end) end
@@ -1232,7 +1232,7 @@ local function logCode(code, prefix, kind)
     end)
 end
 
-on(clearBtn.Activated, function()
+onPress(clearBtn, function()
     for _, e in ipairs(entries) do e:Destroy() end
     entries, total = {}, 0
     emptyText.Visible = true
@@ -1304,11 +1304,11 @@ refreshAppearanceSettings = function()
     themeSetting.Text = currentTheme == "Christmas" and labels.theme or labels.classic
     languageSetting.Text = currentLanguage
 end
-on(themeSetting.Activated, function()
+onPress(themeSetting, function()
     applyTheme(currentTheme == "Christmas" and "Classic" or "Christmas")
     refreshAppearanceSettings()
 end)
-on(languageSetting.Activated, function()
+onPress(languageSetting, function()
     applyLanguage(currentLanguage == "FR" and "EN" or "FR")
     refreshAppearanceSettings()
 end)
@@ -1411,7 +1411,7 @@ text({
     Parent = cancelBtn,
 })
 hoverColor(cancelBtn, C.Raise, C.Hover)
-on(cancelBtn.Activated, function()
+onPress(cancelBtn, function()
     if UI.cancelTracking then UI.cancelTracking() end
 end)
 toggleTile(1, 3, "Auto enter code", ICONS.bolt, "autoEnter")
@@ -2087,10 +2087,10 @@ local function connectKey()
         end
     end)
 end
-on(connectBtn.Activated, connectKey)
+onPress(connectBtn, connectKey)
 on(keyInput.FocusLost, function(enter) if enter then connectKey() end end)
 
-on(disconnectBtn.Activated, function()
+onPress(disconnectBtn, function()
     changed(UI.AI.active().key, "")
     if settings.riddleSolver then
         setRiddleSwitch(false)
@@ -2109,7 +2109,7 @@ local getKeyRow = box({
 }, { corner(4), stroke(C.Line) })
 text({ Text = "Get a free API key", TextSize = 14, Position = UDim2.fromOffset(14, 0), Size = UDim2.new(1, -140, 1, 0), Parent = getKeyRow })
 local copyLinkBtn = smallButton(getKeyRow, "Copy link")
-on(copyLinkBtn.Activated, function()
+onPress(copyLinkBtn, function()
     local clip = setclipboard or toclipboard
     local page = UI.AI.active().page
     if clip and pcall(clip, page) then
@@ -2152,7 +2152,7 @@ end)
         local displayName = UI.AI[id].name .. (id == "groq" and "  (Recommended)" or "")
         text({ Text = displayName, TextSize = 13, ZIndex = 32,
             Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -20, 1, 0), Parent = opt })
-        on(opt.Activated, function()
+        onPress(opt, function()
             list.Visible = false
             if settings.aiProvider == id then return end
             changed("aiProvider", id)
@@ -2165,7 +2165,7 @@ end)
             end
         end)
     end
-    on(ddBtn.Activated, function() list.Visible = not list.Visible end)
+    onPress(ddBtn, function() list.Visible = not list.Visible end)
     refresh()
 end)()
 end
@@ -2239,7 +2239,7 @@ renderTriggers = function()
         })
         remove.MouseEnter:Connect(function() tween(remove, 0.15, { TextColor3 = C.Red }) end)
         remove.MouseLeave:Connect(function() tween(remove, 0.2, { TextColor3 = C.Faint }) end)
-        remove.Activated:Connect(function() removeTrigger(word) end)
+        onPress(remove, function() removeTrigger(word) end)
     end
 end
 
@@ -2256,7 +2256,7 @@ local function addTrigger()
     renderTriggers()
     log("Trigger added: " .. word, "sys")
 end
-on(addBtn.Activated, addTrigger)
+onPress(addBtn, addTrigger)
 on(triggerInput.FocusLost, function(enter) if enter then addTrigger() end end)
 renderTriggers()
 
@@ -2295,7 +2295,7 @@ function UI.setArmed(value, silent)
         assistant.event(value and "armed" or "idle")
     end
 end
-on(pill.Activated, function() UI.setArmed(not settings.armed) end)
+onPress(pill, function() UI.setArmed(not settings.armed) end)
 
 local function selectPage(name, animate)
     if currentPage == name then return end
@@ -2324,7 +2324,7 @@ for i, def in ipairs({ { "Sniper", ICONS.sniper }, { "Logs", ICONS.activity }, {
     on(b.MouseLeave, function()
         if currentPage ~= def[1] then tween(b, 0.2, { BackgroundColor3 = C.Panel }); paint(frames, C.Faint) end
     end)
-    on(b.Activated, function() selectPage(def[1], true) end)
+    onPress(b, function() selectPage(def[1], true) end)
 end
 selectPage("Sniper", false)
 
@@ -2333,7 +2333,7 @@ local expandFrames = pixelArt(collapseBtn, ICONS.expand, 2, { ["#"] = C.Faint },
 for _, f in ipairs(expandFrames) do f.Visible = false end
 hoverColor(collapseBtn, C.Panel, C.Hover)
 local collapsed = settings.windowCollapsed == true
-on(collapseBtn.Activated, function()
+onPress(collapseBtn, function()
     collapsed = not collapsed
     settings.windowCollapsed = collapsed
     saveSettings()
@@ -2442,7 +2442,7 @@ local playIntro = function(done)
 end
 
 local rebinding = false
-on(keycap.Activated, function()
+onPress(keycap, function()
     rebinding = true
     keycap.Text = "Press a key"
     keycap.TextColor3 = C.Text
@@ -2519,8 +2519,13 @@ local function resolveCodeUI()
         local root = codesGui and codesGui:FindFirstChild("Codes")
         if not root then return end
         local box = root.CodeRedeem.TextBox
-        local button = root.Confirm:FindFirstChildWhichIsA("TextButton") or root.Confirm
-        local animated = getupvalues(getconnections(root.Confirm.Activated)[1].Function)[1]
+        local button = root.Confirm:IsA("GuiButton") and root.Confirm
+            or root.Confirm:FindFirstChildWhichIsA("GuiButton", true)
+        if not (box and button and typeof(getconnections) == "function") then return end
+        local connections = getconnections(button.Activated)
+        if not connections or not connections[1] or type(connections[1].Function) ~= "function" then return end
+        local animated = getupvalues(connections[1].Function)[1]
+        if type(animated) ~= "table" or type(animated.OnActivated) ~= "table" then return end
         local node = animated.OnActivated._handlerListHead
         local submit
         while node do
@@ -2649,6 +2654,7 @@ function UI.autoEnterCode(code)
         local root = player.PlayerGui.Codes.Codes
         root.CodeRedeem.TextBox.Text = code
         local btn = root.Confirm:FindFirstChildWhichIsA("TextButton") or root.Confirm
+        if not (btn and btn:IsA("GuiButton")) then return end
         firesignal(btn.MouseButton1Click)
         firesignal(btn.Activated)
     end))
@@ -5456,7 +5462,7 @@ function UI.destroy()
     if gui then gui:Destroy() end
     if env.AzertoxUI == UI then env.AzertoxUI = nil end
 end
-on(unloadBtn.Activated, function()
+onPress(unloadBtn, function()
     setShown(false)
     task.delay(0.2, UI.destroy)
 end)
