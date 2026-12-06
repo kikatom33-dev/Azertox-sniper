@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "updated": "2026-12-06T14:51:15.493Z",
+  "count": 5,
+  "checksum": "3ded32a8914e97c74aa17734c4b6270ebd86325f8d5518b99def24975ecf9542",
+  "entries": {
+    "1 president united states": {
+      "a": [
+        "George Washington"
+      ],
+      "s": 3,
+      "t": [
+        "history",
+        "verified"
+      ]
+    },
+    "black and white yin and yang": {
+      "a": [
+        "balanced"
+      ],
+      "s": 1,
+      "t": [
+        "compound",
+        "deduction"
+      ]
+    },
+    "color grass": {
+      "a": [
+        "green"
+      ],
+      "s": 3,
+      "t": [
+        "color",
+        "verified"
+      ]
+    },
+    "color sky": {
+      "a": [
+        "blue"
+      ],
+      "s": 3,
+      "t": [
+        "color",
+        "verified"
+      ]
+    },
+    "sides does triangle have": {
+      "a": [
+        "3"
+      ],
+      "s": 3,
+      "t": [
+        "math",
+        "verified"
+      ]
+    }
+  }
+}
