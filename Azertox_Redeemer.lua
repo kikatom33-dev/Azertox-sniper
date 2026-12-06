@@ -235,6 +235,20 @@ local function on(signal, fn)
     return c
 end
 
+local function onPress(target, fn)
+    if target:IsA("GuiButton") then
+        return on(target.Activated, fn)
+    end
+    -- Settings rows are Frames, not buttons. Activated does not exist on a
+    -- Frame, so use the same mouse/touch input path as the visual controls.
+    return on(target.InputBegan, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            fn()
+        end
+    end)
+end
+
 local function tween(obj, t, props, style, dir)
     local tw = TweenService:Create(obj, TweenInfo.new(t, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), props)
     tw:Play()
@@ -984,7 +998,7 @@ local function switch(parent, position, initial, onChange, trigger, onRender)
         if onRender then onRender(state, animate) end
     end
     render(false)
-    on(trigger.Activated, function()
+    onPress(trigger, function()
         state = not state
         render(true)
         onChange(state)
