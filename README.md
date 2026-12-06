@@ -1,26 +1,28 @@
-# Base distante des énigmes
+# Azertox-sniper — base distante des énigmes
+
+Ce dossier est prêt à être copié à la racine du dépôt GitHub
+`kikatom33-dev/Azertox-sniper`. Le corpus exporté contient 13 964 lignes source
+et 12 187 questions normalisées dans `db.json`. Le gros corpus n’est plus
+embarqué dans le redeemer : GitHub est la source principale, le cache local est
+le chemin rapide, et le script ne garde qu’un petit filet de secours.
 
 ## 1. Créer le dépôt public
 
-Sur GitHub, créer un dépôt public vide nommé par exemple `sab-riddle-db`.
-Ne pas ajouter automatiquement de README, `.gitignore` ou licence : les fichiers
-du dossier courant seront le premier commit.
+Le Codespace montré est déjà rattaché à `kikatom33-dev/Azertox-sniper`. Copie le
+contenu de ce dossier dans la racine du dépôt, au même niveau que `.github` et
+`main.lua` — pas dans un sous-dossier `sab-riddle-db`.
 
 Dans PowerShell, depuis ce dossier :
 
 ```powershell
-$User = "<GITHUB_USER>"
-$Repo = "sab-riddle-db"
-
-git init
-git branch -M main
-git remote add origin "https://github.com/$User/$Repo.git"
+git status
+node build.js questions.csv --output db.json --check
 ```
 
 Le dépôt doit contenir au minimum :
 
 ```text
-db.json
+    db.json                 # 12 187 entrées normalisées
 questions.csv
 build.js
 RiddleNormalizer.lua
@@ -36,7 +38,7 @@ Le CSV d’entrée est strictement : `question,reponse,score,tags`.
 Les tags multiples sont séparés par `|` ou `;`.
 
 ```powershell
-node build.js questions.csv --output db.json --version 1
+node build.js questions.csv --output db.json --version 2
 node build.js questions.csv --output db.json --check
 ```
 
@@ -59,8 +61,8 @@ node build.js questions.csv --output db.json
 ## 3. Premier commit, tag `v1`, publication
 
 ```powershell
-git add db.json questions.csv build.js RiddleNormalizer.lua RiddleDbLoader.lua .github/workflows/build.yml README.md
-git commit -m "build initial riddle database"
+git add .
+git commit -m "publish remote riddle database and loader"
 git push -u origin main
 git tag -a v1 -m "Initial riddle database"
 git push origin v1
@@ -69,14 +71,13 @@ git push origin v1
 L’URL CDN principale devient :
 
 ```text
-https://cdn.jsdelivr.net/gh/<GITHUB_USER>/sab-riddle-db@main/db.json
+https://cdn.jsdelivr.net/gh/kikatom33-dev/Azertox-sniper@main/db.json
 ```
 
-Le miroir suit exactement la même arborescence dans un second dépôt public, par
-exemple `sab-riddle-db-mirror` :
+Le repli automatique utilise aussi le fichier brut GitHub :
 
 ```text
-https://cdn.jsdelivr.net/gh/<GITHUB_USER>/sab-riddle-db-mirror@main/db.json
+https://raw.githubusercontent.com/kikatom33-dev/Azertox-sniper/main/db.json
 ```
 
 ## 4. Utiliser le chargeur Luau
@@ -88,10 +89,8 @@ puis un bouton peut appeler `reload()` manuellement :
 local Loader = require(script.Parent.RiddleDbLoader)
 
 local riddles = Loader.new({
-    user = "<GITHUB_USER>",
-    repo = "sab-riddle-db",
-    mirrorUser = "<GITHUB_USER>",
-    mirrorRepo = "sab-riddle-db-mirror",
+    primaryUrl = "https://cdn.jsdelivr.net/gh/kikatom33-dev/Azertox-sniper@main/db.json",
+    mirrorUrl = "https://raw.githubusercontent.com/kikatom33-dev/Azertox-sniper/main/db.json",
     cachePath = "sab_riddle_db.json",
     -- geminiApiKey = cle_lue_depuis_la_configuration_locale,
 })
@@ -127,8 +126,12 @@ Le lanceur expose ensuite :
 local answer, meta = getgenv().AzertoxResolveRiddle(questionText)
 ```
 
-`main.lua` charge le GUI, le redeemer, la base distante, le cache et le corpus
-local. Le lookup GitHub passe avant le corpus compilé dans `Azertox_Redeemer.lua`.
+`main.lua` charge le GUI, le redeemer, la base distante et le cache. Au premier
+lancement sans cache, il télécharge `db.json`; ensuite le cache vérifié est
+utilisé immédiatement. Le bouton de rechargement est le seul rafraîchissement
+automatique après cette première installation. Le GUI et l’extension sont
+compilés séparément pour éviter la limite Luau de 200 registres locaux. Le
+lookup GitHub passe avant le petit corpus de secours.
 Le script expose aussi `AzertoxResolveRiddle(questionText)` pour les intégrations.
 
 Le bouton de rechargement manuel peut appeler :

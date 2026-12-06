@@ -38,6 +38,22 @@ local writefile_ = writefile
 local isfile_ = isfile
 
 local FALLBACK_ENTRIES = {
+    ["creator"] = {a = {"SAMMY"}, s = 3, t = {"sammy", "fallback"}},
+    ["owner"] = {a = {"SAMMY"}, s = 3, t = {"sammy", "fallback"}},
+    ["username"] = {a = {"SPYDERSAMMY"}, s = 3, t = {"sammy", "fallback"}},
+    ["age"] = {a = {"24"}, s = 3, t = {"sammy", "fallback"}},
+    ["favorite color"] = {a = {"BLUE"}, s = 3, t = {"sammy", "fallback"}},
+    ["favorite food"] = {a = {"PIZZA"}, s = 3, t = {"sammy", "fallback"}},
+    ["favorite sport"] = {a = {"FOOTBALL"}, s = 3, t = {"sammy", "fallback"}},
+    ["favorite player"] = {a = {"RONALDO"}, s = 3, t = {"sammy", "fallback"}},
+    ["favorite mutation"] = {a = {"YINYANG"}, s = 3, t = {"sammy", "fallback"}},
+    ["favorite brainrot"] = {a = {"MEOWL"}, s = 3, t = {"sammy", "fallback"}},
+    ["country"] = {a = {"USA"}, s = 3, t = {"sammy", "fallback"}},
+    ["city"] = {a = {"SAOPAULO"}, s = 3, t = {"sammy", "fallback"}},
+    ["birthplace"] = {a = {"ALGERIA"}, s = 3, t = {"sammy", "fallback"}},
+    ["game name"] = {a = {"STEALABRAINROT"}, s = 3, t = {"sammy", "fallback"}},
+    ["game release date"] = {a = {"MAY2025"}, s = 3, t = {"sammy", "fallback"}},
+    ["max server size"] = {a = {"EIGHT"}, s = 3, t = {"sammy", "fallback"}},
     ["1 president united states"] = {a = {"George Washington"}, s = 3, t = {"history", "verified"}},
     ["black and white yin and yang"] = {a = {"balanced"}, s = 1, t = {"compound", "deduction"}},
     ["color grass"] = {a = {"green"}, s = 3, t = {"color", "verified"}},
@@ -373,8 +389,13 @@ function Loader:reload()
 end
 
 function Loader:boot()
-    self:loadCache()
+    local cacheOk = self:loadCache()
     if self.options.loadRemoteOnBoot == false then
+        return true, "cache only"
+    end
+    -- A valid cache is already fast and verified. Do not spend a network
+    -- round-trip during every game launch; the GUI can call reload() manually.
+    if cacheOk and self.options.refreshWhenCached ~= true then
         return true, "cache only"
     end
     return self:reload()

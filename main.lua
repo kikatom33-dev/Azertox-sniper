@@ -7,6 +7,7 @@ local REPOSITORY = "Azertox-sniper"
 local BRANCH = "main"
 local RAW = string.format("https://raw.githubusercontent.com/%s/%s/%s/", OWNER, REPOSITORY, BRANCH)
 local CDN = string.format("https://cdn.jsdelivr.net/gh/%s/%s@%s/db.json", OWNER, REPOSITORY, BRANCH)
+local MIRROR = string.format("https://raw.githubusercontent.com/%s/%s/%s/db.json", OWNER, REPOSITORY, BRANCH)
 
 local environment = (type(getgenv) == "function" and getgenv()) or _G
 if environment.AzertoxRiddleDB then
@@ -27,13 +28,55 @@ local function loadRemote(file)
     return chunk()
 end
 
+local function loadAzertoxRedeemer()
+    local source = fetch("Azertox_Redeemer.lua")
+    local marker = source:find("-- AZERTOX REDEEMER", 1, true)
+    assert(marker, "Azertox extension boundary not found")
+
+    -- Luau limits one chunk to 200 local registers. The published file has a
+    -- base and an appended extension; compile them separately and bridge only
+    -- the references the extension actually needs.
+    local baseBridge = [[
+_G.__AzertoxBaseBridge = {
+    UI = UI,
+    player = player,
+    RunService = RunService,
+    RiddleEngine = RiddleEngine,
+    log = log,
+}
+]]
+    local extensionPrelude = [[
+local __base = rawget(_G, "__AzertoxBaseBridge") or {}
+local UI = __base.UI
+local player = __base.player
+local RunService = __base.RunService
+local RiddleEngine = __base.RiddleEngine
+local log = __base.log
+]]
+
+    local baseChunk, baseError = loadstring(source:sub(1, marker - 1) .. baseBridge)
+    assert(baseChunk, baseError or "Could not compile Azertox base")
+    local baseOk, baseResult = pcall(baseChunk)
+    assert(baseOk, baseResult or "Azertox base failed")
+
+    local extensionChunk, extensionError = loadstring(extensionPrelude .. source:sub(marker))
+    assert(extensionChunk, extensionError or "Could not compile Azertox extension")
+    local extensionOk, extensionResult = pcall(extensionChunk)
+    assert(extensionOk, extensionResult or "Azertox extension failed")
+
+    return baseResult or extensionResult
+end
+
 environment.AzertoxRiddleNormalizer = loadRemote("RiddleNormalizer.lua")
 local Loader = loadRemote("RiddleDbLoader.lua")
 
 local database = Loader.new({
     primaryUrl = CDN,
+    mirrorUrl = MIRROR,
     cachePath = "sab_riddle_db.json",
     loadRemoteOnBoot = true,
+    refreshWhenCached = false,
+    geminiApiKey = environment.AzertoxGeminiApiKey or environment.GEMINI_API_KEY,
     logger = function(message)
         print("[Azertox DB] " .. tostring(message))
     end,
@@ -57,7 +100,7 @@ environment.AzertoxReloadRiddleDB = function()
     return database:reload()
 end
 
-local redeemer = loadRemote("Azertox_Redeemer.lua")
+local redeemer = loadAzertoxRedeemer()
 environment.AzertoxRedeemer = redeemer or environment.AzertoxUI or _G.__AzertoxDB
 
 local status = database:getStatus()
