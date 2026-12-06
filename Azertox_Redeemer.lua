@@ -11,6 +11,7 @@ local TweenService     = cloneref(game:GetService("TweenService"))
 local UserInputService = cloneref(game:GetService("UserInputService"))
 local RunService       = cloneref(game:GetService("RunService"))
 local player = Players.LocalPlayer
+local BUILD_VERSION = "Azertox 3.3.0"
 
 local env = (getgenv and getgenv()) or _G
 if env.AzertoxUI and env.AzertoxUI.destroy then pcall(env.AzertoxUI.destroy) end
@@ -1312,6 +1313,18 @@ local copySwitch = switch(copyRow, UDim2.new(1, -14 - SW_W, 0, (40 - CTRL_H) / 2
     saveSettings()
     log(value and HUD_TEXT[currentLanguage].copyOn or HUD_TEXT[currentLanguage].copyOff, "sys")
 end, copyRow)
+
+local versionLabel = text({
+    Name = "Version",
+    Text = "Version " .. BUILD_VERSION,
+    FontFace = F.Mono,
+    TextSize = 11,
+    TextColor3 = C.Faint,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    Position = UDim2.fromOffset(PX, 56 + 5 * 44 + 12),
+    Size = UDim2.new(1, -PX * 2, 0, 20),
+    Parent = settingsScroll,
+})
 
 refreshAppearanceSettings = function()
     local labels = HUD_TEXT[currentLanguage]
@@ -2616,6 +2629,19 @@ local function resolveCodeUI()
         end
         cached.submit, cached.notifier, cached.animated = submit, notifier, animated
         codeUI = cached
+        if root.DescendantRemoving then
+            root.DescendantRemoving:Connect(function(removed)
+                if removed == box or removed == button or not box.Parent or not button.Parent then
+                    codeUI = nil
+                end
+            end)
+        end
+        box.AncestryChanged:Connect(function(_, parent)
+            if not parent then codeUI = nil end
+        end)
+        button.AncestryChanged:Connect(function(_, parent)
+            if not parent then codeUI = nil end
+        end)
     end)
     return codeUI
 end
@@ -2721,15 +2747,19 @@ function UI.autoEnterCode(code)
     if cached and cached.box and cached.button and cached.box.Parent and cached.button.Parent then
         local ok = pcall(function()
             cached.box.Text = code
-            if type(cached.handler) == "function" then
-                local handlerOk = pcall(cached.handler)
+            -- `submit` is the actual CodesController callback discovered from
+            -- the button's animated handler list; it avoids one signal wrapper.
+            local directHandler = cached.submit or cached.handler
+            if type(directHandler) == "function" then
+                local handlerOk = pcall(directHandler)
                 if handlerOk then return end
             end
             firesignal(cached.signal or probeSubmitSignal(cached.button))
         end)
         if ok then return true end
     end
-    return (pcall(function()
+    local submitted = false
+    local ok = pcall(function()
         local root = player.PlayerGui.Codes.Codes
         root.CodeRedeem.TextBox.Text = code
         local btn = root.Confirm:IsA("GuiButton") and root.Confirm
@@ -2738,16 +2768,23 @@ function UI.autoEnterCode(code)
         local signal, handler = probeSubmitSignal(btn)
         if type(handler) == "function" then
             local handlerOk = pcall(handler)
-            if not handlerOk then firesignal(signal) end
+            if handlerOk then
+                submitted = true
+            else
+                firesignal(signal)
+                submitted = true
+            end
         else
             firesignal(signal)
+            submitted = true
         end
-    end))
+    end)
+    return ok and submitted
 end
 
 local parts, seen, lastPartAt, collecting, retypeListening, stopCollecting
 local submittedCodes = {}
-local SUBMITTED_CODE_TTL = 90
+local SUBMITTED_CODE_TTL = 0.12
 
 local function redeem(raw, preCleaned, onOutcome, _isRetry)
     local code = preCleaned and raw or cleanCode(raw)
@@ -2840,6 +2877,41 @@ local function redeem(raw, preCleaned, onOutcome, _isRetry)
     if not settings.retypeInvalid then
         report(true, code)
     end
+end
+
+-- Lowest-latency path for a complete code already present in an announcement.
+-- It skips the general resolver and extra bookkeeping. Riddle answers still
+-- use redeem() so notification and retype handling remain intact.
+local function submitHot(raw)
+    local code = cleanCode(raw):upper()
+    if code == "" or #code > 50 or not code:match("^[A-Z0-9]+$") then
+        return redeem(raw, false)
+    end
+    if not settings.autoEnter or not settings.autoSubmit or settings.retypeInvalid then
+        return redeem(code, true)
+    end
+
+    local now = os.clock()
+    local last = submittedCodes[code]
+    if last and now - last < SUBMITTED_CODE_TTL then return true end
+    submittedCodes[code] = now
+
+    if UI.autoEnterCode(code) then
+        pendingResult = nil
+        awaitingReward = now + 4
+        if settings.copyCodes then
+            task.spawn(function()
+                if copyCodeToClipboard(code) then toast("Code copied", code, true, "sys") end
+            end)
+        end
+        assistant.event("redeem", code)
+        logCode(code, "Instant Auto-Redeemed!", "good")
+        return true
+    end
+
+    -- If the Codes GUI was still being constructed, let the general path retry.
+    submittedCodes[code] = nil
+    return redeem(code, true, nil, true)
 end
 
 type KnowledgeFact = {id: string, p: string, v: string, s: {string}, t: string}
@@ -5180,7 +5252,17 @@ function AzertoxLive:lookup(question)
         if memory.location and now - memory.location.at <= self.contextTtl then
             return {answer = memory.location.value, score = 3, rule = "recent-context-location"}
         end
-    elseif query:find("what am i using", 1, true) or query:find("what device", 1, true) or query:find("what is he using", 1, true) then
+    elseif query:find("what am i using", 1, true)
+        or query:find("what device", 1, true)
+        or query:find("what is he using", 1, true)
+        or query:find("what am i playing on", 1, true)
+        or query:find("what am i playin on", 1, true)
+        or query:find("what am i on", 1, true)
+        or query:find("what is he on", 1, true)
+        or query:find("playing on what", 1, true)
+        or query:find("playin on what", 1, true)
+        or query:find("plain on what", 1, true)
+        or query:find("on what now", 1, true) then
         if memory.device and now - memory.device.at <= self.contextTtl then
             return {answer = memory.device.value, score = 3, rule = "recent-context-device"}
         end
@@ -5555,7 +5637,7 @@ local function capturePart(part)
     -- collection continues until submitAfter parts arrive OR user cancels
     if settings.twoWordCheck and #parts == 2 and settings.submitAfter > 2 then
         local combined = table.concat(parts)
-        redeem(combined, true)
+        if settings.retypeInvalid then redeem(combined, true) else submitHot(combined) end
         renderParts()
         return  -- keep listening — do NOT stopCollecting
     end
@@ -5569,7 +5651,7 @@ local function capturePart(part)
         end
         log("Redeemed " .. combined, "good")
         toast("Redeemed", combined, true, "good")
-        redeem(combined, true)
+        if settings.retypeInvalid then redeem(combined, true) else submitHot(combined) end
         return
     end
     log("Detected (Start): " .. part, "sys")
@@ -5593,7 +5675,7 @@ local function onAnnouncement(message)
     if fastRest and not fastRest:find("?", 1, true) then
         local compact = fastRest:gsub("[^%w]", "")
         if compact ~= "" and #compact <= 50 then
-            redeem(compact, true)
+            submitHot(compact)
             log("Fast code → " .. compact, "sys")
             return
         end
@@ -5641,7 +5723,7 @@ local function onAnnouncement(message)
                 if not filler[word] then fillerOnly = false break end
             end
             if compact ~= "" and #compact <= 50 and not fillerOnly then
-                redeem(compact, true)
+                submitHot(compact)
                 log("Trigger → " .. compact, "sys")
             else
                 startCollecting()
@@ -7068,7 +7150,62 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- SECTION 10: WIKI LOOKUP INTEGRATION
+-- SECTION 10: READ-ONLY CODE REMOTE INVENTORY
+-- The game changes these names. Inspect them at runtime, but never invoke
+-- them: redemption remains PlayerGui.Codes.Codes only.
+-- ============================================================
+local CodeRemoteInventory = { items = {}, refreshedAt = 0 }
+local CODE_REMOTE_WORDS = { "redeem", "code", "claim", "coupon", "gift" }
+
+function CodeRemoteInventory.scan()
+    local items, seen = {}, {}
+    local ok, replicated = pcall(function()
+        return cloneref(game:GetService("ReplicatedStorage"))
+    end)
+    if not ok or not replicated then return items end
+
+    local descendants = {}
+    pcall(function() descendants = replicated:GetDescendants() end)
+    for _, object in ipairs(descendants) do
+        if object:IsA("RemoteEvent") or object:IsA("RemoteFunction") then
+            local path = tostring(object:GetFullName())
+            local lower = path:lower()
+            local matches = false
+            for _, word in ipairs(CODE_REMOTE_WORDS) do
+                if lower:find(word, 1, true) then matches = true break end
+            end
+            if matches and not seen[path] then
+                seen[path] = true
+                items[#items + 1] = {
+                    path = path,
+                    kind = object:IsA("RemoteFunction") and "RemoteFunction" or "RemoteEvent",
+                }
+            end
+        end
+    end
+    table.sort(items, function(a, b) return a.path < b.path end)
+    CodeRemoteInventory.items = items
+    CodeRemoteInventory.refreshedAt = os.clock()
+    return items
+end
+
+function CodeRemoteInventory.print()
+    local items = CodeRemoteInventory.scan()
+    if #items == 0 then
+        print("[Azertox] No code-like remotes found; GUI path remains active")
+    else
+        print("[Azertox] Code-like remotes (inspection only):")
+        for _, item in ipairs(items) do print("  " .. item.kind .. " " .. item.path) end
+    end
+    return items
+end
+
+_G.__AzertoxListCodeRemotes = function()
+    return CodeRemoteInventory.print()
+end
+
+-- ============================================================
+-- SECTION 11: WIKI LOOKUP INTEGRATION
 -- Provides __RiddlerFetchWiki for the resolution engine
 -- Sources: stealarot.com, sabwiki, fandom + 7 fallbacks
 -- ============================================================
@@ -7728,6 +7865,8 @@ local function attachPublicSurface()
     UI.RiddlerDB = AzertoxDB
     UI.FastRedeemer = FastRedeemer
     UI.Discovery = Discovery
+    UI.CodeRemoteInventory = CodeRemoteInventory
+    UI.inspectCodeRemotes = CodeRemoteInventory.print
     UI.Metrics = AzertoxMetrics
     UI.resolveLocal = resolve
     UI.resolveRiddleDirect = AzertoxDB.resolveRiddle

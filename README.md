@@ -117,7 +117,7 @@ Le compte visible dans le Codespace est `kikatom33-dev` et le dépôt affiché e
 l’exécuteur Luau :
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/kikatom33-dev/Azertox-sniper/main/main.lua?v=context-live-fps-3"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/kikatom33-dev/Azertox-sniper/main/main.lua?v=context-hotpath-remote-inspect-5"))()
 ```
 
 Le lanceur expose ensuite :
@@ -135,8 +135,10 @@ lookup GitHub passe avant le petit corpus de secours.
 
 Le mode rapide démarre avec `submitAfter = 1`, comme les snipers qui soumettent
 un code dès son premier token. Un code annoncé sur plusieurs mots est concaténé
-avant le clic. Le signal actif du bouton est sondé une seule fois puis réutilisé;
-la copie presse-papiers est asynchrone et ne retarde pas la soumission.
+avant le clic. Le callback `CodesController` est appelé directement quand il est
+identifiable; sinon le signal actif du bouton est sondé une seule fois puis réutilisé;
+la copie presse-papiers est asynchrone et ne retarde pas la soumission. La version
+affichée dans Settings est `Azertox 3.3.0`.
 
 Le script garde aussi les 60 dernières annonces pendant cinq minutes. Une phrase
 comme `I'm at the airport` peut donc résoudre immédiatement `where I am`. Les
@@ -148,6 +150,16 @@ forcer cette lecture manuellement :
 getgenv().__AzertoxReloadLiveBrainrots()
 ```
 
+Test sans envoyer de code au jeu :
+
+```lua
+getgenv().AzertoxUI.simulate("I AM ON MY LAPTOP RN")
+local result = getgenv().__AzertoxContextLookup("IM PLAIN ON WHAT NOW")
+print(result and result.answer, result and result.rule)
+```
+
+Le résultat attendu est `laptop` et `recent-context-device`.
+
 Les FPS sont comptés sur le temps réel écoulé, et le ping est échantillonné puis
 pris en médiane afin d’éviter une valeur optimiste ou une pointe isolée.
 Le script expose aussi `AzertoxResolveRiddle(questionText)` pour les intégrations.
@@ -156,6 +168,13 @@ Le bouton de rechargement manuel peut appeler :
 
 ```lua
 getgenv().AzertoxReloadRiddleDB()
+```
+
+Pour inspecter les remotes réellement présents dans la session, sans les
+appeler :
+
+```lua
+getgenv().__AzertoxListCodeRemotes()
 ```
 
 ## 6. Mettre à jour la base
