@@ -2532,28 +2532,37 @@ end
 local codeUI
 local function activeSignal(signal)
     local getter = getconnections or (debug and debug.getconnections)
-    if type(getter) ~= "function" then return false end
+    if type(getter) ~= "function" then return false, false, nil end
     local ok, connections = pcall(getter, signal)
-    if not ok or type(connections) ~= "table" then return false end
+    if not ok or type(connections) ~= "table" then return false, false, nil end
+    local fallback = false
+    local fallbackFunction
     for _, connection in pairs(connections) do
         local enabled = true
         pcall(function() if connection.Enabled == false then enabled = false end end)
         if enabled and (type(connection.Function) == "function" or type(connection.Fire) == "function") then
-            return true
+            fallback = true
+            fallbackFunction = fallbackFunction or connection.Function
+            local info = type(connection.Function) == "function" and type(getinfo) == "function" and getinfo(connection.Function) or nil
+            if info and tostring(info.short_src):find("CodesController", 1, true) then return true, true, connection.Function end
         end
     end
-    return false
+    return fallback, false, fallbackFunction
 end
 
 local function probeSubmitSignal(button)
     if not button or not button:IsA("GuiButton") then return nil end
     local activated = button.Activated
-    if activeSignal(activated) then return activated end
     local clicked = button.MouseButton1Click
-    if activeSignal(clicked) then return clicked end
+    local activatedActive, activatedPreferred, activatedFunction = activeSignal(activated)
+    local clickedActive, clickedPreferred, clickedFunction = activeSignal(clicked)
+    if activatedActive and activatedPreferred then return activated, activatedFunction end
+    if clickedActive and clickedPreferred then return clicked, clickedFunction end
+    if activatedActive then return activated, activatedFunction end
+    if clickedActive then return clicked, clickedFunction end
     -- If connection inspection is unavailable, Activated is the least
     -- executor-specific signal and fires the same game handler.
-    return activated
+    return activated, nil
 end
 
 local function resolveCodeUI()
@@ -2568,7 +2577,8 @@ local function resolveCodeUI()
         local button = root.Confirm:IsA("GuiButton") and root.Confirm
             or root.Confirm:FindFirstChildWhichIsA("GuiButton", true)
         if not (box and button and button:IsA("GuiButton")) then return end
-        local cached = { box = box, button = button, signal = probeSubmitSignal(button) }
+        local signal, handler = probeSubmitSignal(button)
+        local cached = { box = box, button = button, signal = signal, handler = handler }
         local getter = getconnections or (debug and debug.getconnections)
         local animated
         local connections = {}
@@ -2711,6 +2721,10 @@ function UI.autoEnterCode(code)
     if cached and cached.box and cached.button and cached.box.Parent and cached.button.Parent then
         local ok = pcall(function()
             cached.box.Text = code
+            if type(cached.handler) == "function" then
+                local handlerOk = pcall(cached.handler)
+                if handlerOk then return end
+            end
             firesignal(cached.signal or probeSubmitSignal(cached.button))
         end)
         if ok then return true end
@@ -2721,7 +2735,13 @@ function UI.autoEnterCode(code)
         local btn = root.Confirm:IsA("GuiButton") and root.Confirm
             or root.Confirm:FindFirstChildWhichIsA("GuiButton", true)
         if not (btn and btn:IsA("GuiButton")) then return end
-        firesignal(probeSubmitSignal(btn))
+        local signal, handler = probeSubmitSignal(btn)
+        if type(handler) == "function" then
+            local handlerOk = pcall(handler)
+            if not handlerOk then firesignal(signal) end
+        else
+            firesignal(signal)
+        end
     end))
 end
 
@@ -5564,12 +5584,25 @@ local function onAnnouncement(message)
     local text = trim(RiddleEngine.decodeAnnouncement(message))
     if text == "" then return end
 
+    local lower = text:lower()
+    -- Hot path for the common announcement form. It bypasses trigger sorting,
+    -- capture bookkeeping and context indexing before the UI click.
+    local fastRest = text:match("^[Tt]he%s+code%s+is%s+(.+)$")
+        or text:match("^[Cc]ode%s+is%s+(.+)$")
+        or text:match("^[Uu]se%s+code%s+(.+)$")
+    if fastRest and not fastRest:find("?", 1, true) then
+        local compact = fastRest:gsub("[^%w]", "")
+        if compact ~= "" and #compact <= 50 then
+            redeem(compact, true)
+            log("Fast code → " .. compact, "sys")
+            return
+        end
+    end
+
     -- Record the raw announcement before interpreting it as a trigger. The
     -- next riddle can refer to a fact stated seconds earlier (location,
     -- device, named brainrot, number, etc.).
     pcall(function() AzertoxLive:remember(text) end)
-
-    local lower = text:lower()
 
     -- only match announcements that are literally "Spawned <Name>" — e.g. "Spawned Azertox Toilet"
     local spawnedName = text:match("^[Ss]pawned%s+(.+)$")
@@ -5670,6 +5703,18 @@ end
 UI.simulate = onAnnouncement
 
 task.spawn(function()
+    -- Warm the direct PlayerGui path in parallel with announcement discovery.
+    -- A slow controller scan must never delay the first possible submission.
+    task.spawn(function()
+        local deadline = os.clock() + 10
+        local preUI
+        repeat
+            preUI = resolveCodeUI()
+            if not preUI then task.wait(0.03) end
+        until preUI or os.clock() > deadline
+        if preUI then hookNotifier(preUI.notifier) end
+    end)
+
     local remote
     -- Fast discovery path used by the game's own NotificationController.
     -- This avoids scanning every network event before listening starts.
@@ -5723,22 +5768,6 @@ task.spawn(function()
             if not ok then log("Error: " .. tostring(err), "bad") end
         end)
     end
-    -- pre-warm codeUI cache — retry until Codes GUI is present (up to 10s)
-    task.spawn(function()
-        local deadline = os.clock() + 10
-        local preUI
-        repeat
-            preUI = resolveCodeUI()
-            if not preUI then task.wait(0.03) end
-        until preUI or os.clock() > deadline
-        if preUI then
-            hookNotifier(preUI.notifier)
-            log("Code UI cached, notifier hooked", "sys")
-        else
-            log("Code UI not found at startup — will resolve on first redeem", "sys")
-        end
-    end)
-
     -- Redemption remotes are deliberately not resolved here. Submission stays
     -- on the PlayerGui.Codes.Codes UI path.
 
